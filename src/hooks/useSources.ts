@@ -6,6 +6,7 @@ import type {
   SourceCustomMetadata,
   Stance,
   TimestampRecord,
+  CookieBrowser,
 } from '../types';
 
 export function useSources(caseId: string | null) {
@@ -159,8 +160,18 @@ export function useSources(caseId: string | null) {
    * stores it as an attachment on the source. Network is only used when this
    * is explicitly invoked.
    */
-  const downloadMedia = async (sourceId: string, url: string) => {
-    const attachment = await filesApi.downloadMedia(sourceId, url);
+  const downloadMedia = async (
+    sourceId: string,
+    url: string,
+    includeBrowserCookies: boolean,
+    cookieBrowser: CookieBrowser,
+  ) => {
+    const attachment = await filesApi.downloadMedia(
+      sourceId,
+      url,
+      includeBrowserCookies,
+      cookieBrowser,
+    );
     setSources(prev => prev.map(s =>
       s.id === sourceId
         ? { ...s, attachments: [...s.attachments, attachment] }

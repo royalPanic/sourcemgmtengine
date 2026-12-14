@@ -8,7 +8,7 @@
 mod tests {
     use crate::commands::files::{
         classify_url, extract_image_url, guard_url, parse_reported_path, resolve_redirect_target,
-        sanitize_file_name, yt_dlp_args, UrlKind,
+        resolve_reported_path, sanitize_file_name, yt_dlp_args, CookieBrowser, UrlKind,
     };
     use sqlx::sqlite::SqlitePoolOptions;
 
@@ -59,12 +59,15 @@ mod tests {
 
     #[test]
     fn the_sidecar_is_declared_for_bundling() {
-        // `externalBin` is what makes Tauri ship a `yt-dlp-<triple>` binary
-        // next to the app. Without it the release build has no yt-dlp at all.
+        // `externalBin` stages media tools alongside the app.
         let config = include_str!("../tauri.conf.json");
         assert!(
-            config.contains("\"externalBin\"") && config.contains("binaries/yt-dlp"),
-            "tauri.conf.json must declare the yt-dlp sidecar in bundle.externalBin"
+            config.contains("\"externalBin\"")
+                && config.contains("binaries/yt-dlp")
+                && config.contains("binaries/ffmpeg")
+                && config.contains("binaries/ffprobe")
+                && config.contains("binaries/FFmpeg-LGPL-2.1.txt"),
+            "tauri.conf.json must declare yt-dlp, ffmpeg, and ffprobe sidecars"
         );
     }
 
@@ -94,10 +97,44 @@ mod tests {
     }
 
     #[test]
+    fn resolves_reported_path_to_a_single_same_basename_file() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("osint-download-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp_dir).unwrap();
+        let actual = temp_dir.join("clip.webm");
+        std::fs::write(&actual, b"video").unwrap();
+
+        let resolved = resolve_reported_path(&temp_dir, temp_dir.join("clip.mp4")).unwrap();
+        assert_eq!(resolved, actual);
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
+    fn missing_reported_path_error_lists_files_found() {
+        let temp_dir =
+            std::env::temp_dir().join(format!("osint-download-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&temp_dir).unwrap();
+        std::fs::write(temp_dir.join("different.webm"), b"video").unwrap();
+
+        let error = resolve_reported_path(&temp_dir, temp_dir.join("clip.mp4")).unwrap_err();
+        assert!(error.contains("clip.mp4"));
+        assert!(error.contains("different.webm"));
+
+        std::fs::remove_dir_all(temp_dir).unwrap();
+    }
+
+    #[test]
     fn no_simulate_is_passed_because_print_implies_simulate() {
         // This is the regression that made downloads produce no file: with
         // `--print` alone yt-dlp only reports a filename.
-        let args = yt_dlp_args("https://example.com/v", "/tmp/%(title)s.%(ext)s");
+        let args = yt_dlp_args(
+            "https://example.com/v",
+            "/tmp/%(title)s.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            None,
+        );
 
         assert!(
             args.contains(&"--no-simulate".to_string()),
@@ -110,17 +147,27 @@ mod tests {
 
     #[test]
     fn the_reported_path_is_the_post_processing_artefact() {
-        // `after_move:filepath` only fires once merging has finished, so the
-        // path we read always exists (a plain `filename` can point at a
-        // pre-merge video/audio part that is deleted afterwards).
-        let args = yt_dlp_args("https://example.com/v", "/tmp/out.%(ext)s");
+        // `after_move:filepath` reports yt-dlp's post-processing output path.
+        let args = yt_dlp_args(
+            "https://example.com/v",
+            "/tmp/out.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            None,
+        );
         let print = args.iter().position(|a| a == "--print").unwrap();
         assert_eq!(args[print + 1], "after_move:filepath");
     }
 
     #[test]
     fn a_playable_format_is_requested_with_a_fallback() {
-        let args = yt_dlp_args("https://example.com/v", "/tmp/out.%(ext)s");
+        let args = yt_dlp_args(
+            "https://example.com/v",
+            "/tmp/out.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            None,
+        );
         let format = args.iter().position(|a| a == "-f").expect("-f flag");
         assert_eq!(
             args[format + 1],
@@ -131,14 +178,64 @@ mod tests {
 
     #[test]
     fn the_url_is_the_final_argument() {
-        let args = yt_dlp_args("https://example.com/v", "/tmp/out.%(ext)s");
+        let args = yt_dlp_args(
+            "https://example.com/v",
+            "/tmp/out.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            None,
+        );
         assert_eq!(args.last().unwrap(), "https://example.com/v");
     }
 
     #[test]
     fn a_playlist_url_is_limited_to_one_item() {
-        let args = yt_dlp_args("https://example.com/playlist", "/tmp/out.%(ext)s");
+        let args = yt_dlp_args(
+            "https://example.com/playlist",
+            "/tmp/out.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            None,
+        );
         assert!(args.contains(&"--no-playlist".to_string()));
+    }
+
+    #[test]
+    fn selected_browser_cookies_are_only_requested_when_enabled() {
+        let url = "https://x.com/i/status/123";
+        let disabled = yt_dlp_args(url, "/tmp/out.%(ext)s", false, CookieBrowser::Chrome, None);
+        assert!(!disabled.contains(&"--cookies-from-browser".to_string()));
+
+        for (browser, expected) in [
+            (CookieBrowser::Chrome, "chrome"),
+            (CookieBrowser::Edge, "edge"),
+            (CookieBrowser::Firefox, "firefox"),
+        ] {
+            let enabled = yt_dlp_args(url, "/tmp/out.%(ext)s", true, browser, None);
+            let cookies = enabled
+                .iter()
+                .position(|arg| arg == "--cookies-from-browser")
+                .expect("browser cookies flag");
+            assert_eq!(enabled[cookies + 1], expected);
+            assert_eq!(enabled.last().unwrap(), url);
+        }
+    }
+
+    #[test]
+    fn ffmpeg_directory_is_passed_when_available() {
+        let location = std::path::Path::new("tools/ffmpeg");
+        let args = yt_dlp_args(
+            "https://example.com/v",
+            "/tmp/out.%(ext)s",
+            false,
+            CookieBrowser::Chrome,
+            Some(location),
+        );
+        let ffmpeg_flag = args
+            .iter()
+            .position(|arg| arg == "--ffmpeg-location")
+            .expect("ffmpeg location flag");
+        assert_eq!(args[ffmpeg_flag + 1], location.to_string_lossy());
     }
 
     #[test]

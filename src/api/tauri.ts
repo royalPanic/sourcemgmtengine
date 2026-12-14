@@ -1,5 +1,5 @@
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
-import type { Case, CaseNote, Source, SourceWithAttachments, SourceType, SourceCustomMetadata, SourceAttachment, ImportedAttachment, TimestampRecord, Stance } from '../types';
+import type { Case, CaseNote, Source, SourceWithAttachments, SourceType, SourceCustomMetadata, SourceAttachment, ImportedAttachment, TimestampRecord, Stance, CookieBrowser } from '../types';
 import type { Entity, EntityQuality, EntityQualityWithRefs, EntityType, EntityTypeQuality, QualitySourceRef, QualityType, ReliabilityCode, CredibilityCode } from '../types';
 
 // Tauri v2 maps Rust snake_case command parameters to camelCase on the JS side,
@@ -282,8 +282,18 @@ export const filesApi = {
   deleteAttachmentFile: (relativePath: string) =>
     invoke<void>('delete_attachment_file', { relativePath }),
   
-  downloadMedia: (sourceId: string, url: string) => 
-    invoke<SourceAttachment>('download_media', { sourceId, url }),
+  downloadMedia: (
+    sourceId: string,
+    url: string,
+    includeBrowserCookies: boolean,
+    cookieBrowser: CookieBrowser,
+  ) =>
+    invoke<SourceAttachment>('download_media', {
+      sourceId,
+      url,
+      includeBrowserCookies,
+      cookieBrowser,
+    }),
   
   openAttachment: (relativePath: string) => 
     invoke<void>('open_attachment', { relativePath }),

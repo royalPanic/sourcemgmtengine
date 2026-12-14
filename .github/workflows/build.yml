@@ -98,8 +98,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Stage yt-dlp sidecar
-        run: npm run fetch:yt-dlp
+      - name: Stage media sidecars
+        run: npm run fetch:yt-dlp && npm run fetch:ffmpeg
 
       - name: Rust tests
         working-directory: src-tauri

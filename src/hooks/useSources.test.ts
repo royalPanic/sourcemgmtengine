@@ -253,10 +253,20 @@ describe('useSources', () => {
     });
 
     await act(async () => {
-      await result.current.downloadMedia('source-1', 'https://example.com/video.mp4');
+      await result.current.downloadMedia(
+        'source-1',
+        'https://example.com/video.mp4',
+        true,
+        'firefox',
+      );
     });
 
-    expect(mockFilesApi.downloadMedia).toHaveBeenCalledWith('source-1', 'https://example.com/video.mp4');
+    expect(mockFilesApi.downloadMedia).toHaveBeenCalledWith(
+      'source-1',
+      'https://example.com/video.mp4',
+      true,
+      'firefox',
+    );
     expect(result.current.sources[0]!.attachments).toHaveLength(1);
   });
 

@@ -1,0 +1,19 @@
+FFmpeg
+======
+
+This application bundles the FFmpeg 9.1 command-line tools (ffmpeg and ffprobe)
+from the LGPL static builds published by FFmpeg-Builds.
+
+FFmpeg source code, build revision n9.1-34-g0cad0744d7:
+https://github.com/FFmpeg/FFmpeg/commit/0cad0744d7
+
+Build project and release assets:
+https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases
+
+The FFmpeg build is licensed under the GNU Lesser General Public License,
+version 2.1 or later. License text:
+https://github.com/FFmpeg/FFmpeg/blob/0cad0744d7/COPYING.LGPLv2.1
+
+The staged archive names and pinned SHA-256 digests are maintained in
+scripts/fetch-ffmpeg.mjs:
+https://github.com/royalPanic/sourcemgmtengine/blob/main/scripts/fetch-ffmpeg.mjs

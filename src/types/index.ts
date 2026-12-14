@@ -21,6 +21,7 @@ export interface CaseNote {
 }
 
 export type SourceType = 'URL' | 'Document' | 'Social Media' | 'Image' | 'Video' | 'Audio' | 'Media' | 'Other';
+export type CookieBrowser = 'chrome' | 'edge' | 'firefox';
 
 export type ReliabilityCode = 'A' | 'B' | 'C' | 'D' | 'E' | 'F';
 export type CredibilityCode = 1 | 2 | 3 | 4 | 5 | 6;

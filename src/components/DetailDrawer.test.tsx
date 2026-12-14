@@ -173,6 +173,42 @@ describe('DetailDrawer OpenTimestamps controls', () => {
   });
 });
 
+describe('DetailDrawer media download', () => {
+  it('uses Chrome cookies only when the checkbox is selected', async () => {
+    const downloadMedia = vi.fn().mockResolvedValue(undefined);
+    renderDrawer({
+      source: { ...source([]), url: 'https://x.com/i/status/123' },
+      downloadMedia,
+    });
+
+    const cookiesCheckbox = screen.getByRole('checkbox', {
+      name: /Include browser cookies/,
+    });
+    expect(cookiesCheckbox).not.toBeChecked();
+    const browserSelect = screen.getByRole('combobox', { name: 'Cookie browser' });
+    expect(browserSelect).toHaveValue('chrome');
+
+    fireEvent.click(cookiesCheckbox);
+    fireEvent.change(browserSelect, { target: { value: 'firefox' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Download Media' }));
+
+    await waitFor(() => {
+      expect(downloadMedia).toHaveBeenCalledWith(
+        'source-1',
+        'https://x.com/i/status/123',
+        true,
+        'firefox',
+      );
+    });
+  });
+
+  it('does not offer Chrome cookies when the source has no URL', () => {
+    renderDrawer({ source: source([]) });
+
+    expect(screen.queryByRole('checkbox', { name: /Include browser cookies/ })).not.toBeInTheDocument();
+  });
+});
+
 describe('DetailDrawer Admiralty rating', () => {
   const entity = {
     id: 'entity-1',

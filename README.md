@@ -76,7 +76,17 @@ pip install yt-dlp        # or: winget install yt-dlp
 ```
 
 **ffmpeg is required** when a video site serves video and audio separately, because yt-dlp needs it
-to mux them into one playable file. It must likewise be on `PATH`.
+to mux them into one playable file. Release bundles include FFmpeg 9.1 `ffmpeg` and `ffprobe`
+sidecars, so users do not need to install them separately. The binaries are staged from the pinned
+LGPL builds in [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds); their expected
+SHA-256 digests are recorded in `scripts/fetch-ffmpeg.mjs`.
+
+For development, run `npm run fetch:ffmpeg` to stage the matching sidecars, or install FFmpeg and
+make it available on `PATH`. `npm run tauri:build` stages yt-dlp and FFmpeg automatically.
+
+For age-restricted or sign-in-gated media, the source's **Include browser cookies** checkbox lets
+yt-dlp use a local Chrome, Microsoft Edge, or Firefox sign-in session for that download. It is off
+by default and is not saved as a preference.
 
 The staged sidecar is a downloaded third-party binary and is git-ignored, so run
 `npm run fetch:yt-dlp` once before your first release build.
@@ -158,10 +168,10 @@ them together:
 | `src-tauri/Cargo.toml` | `[package] version` | edit by hand |
 | `src-tauri/Cargo.lock` | `osint-case-manager` entry | `cargo update --workspace --offline` in `src-tauri/` |
 
-For example, to go to `3.0.0`:
+For example, to go to `3.1.0`:
 
 ```bash
-npm version 3.0.0 --no-git-tag-version
+npm version 3.1.0 --no-git-tag-version
 # edit src-tauri/tauri.conf.json and src-tauri/Cargo.toml
 cd src-tauri && cargo update --workspace --offline
 ```
@@ -172,8 +182,8 @@ bundled binaries report the wrong version.
 ### 2. Tag and push
 
 ```bash
-git tag v3.0.0
-git push origin v3.0.0
+git tag v3.1.0
+git push origin v3.1.0
 ```
 
 ### 3. Let CI build it

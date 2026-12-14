@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { SourceWithAttachments, SourceType, SourceCustomMetadata, SourceAttachment, Stance, Entity, TimestampRecord } from '../types';
+import type { SourceWithAttachments, SourceType, SourceCustomMetadata, SourceAttachment, Stance, Entity, TimestampRecord, CookieBrowser } from '../types';
 import { mediaKind } from '../types';
 import { MediaPreview } from './MediaPreview';
 import { SourceFields } from './SourceFields';
@@ -42,7 +42,12 @@ interface DetailDrawerProps {
   onDeleteAttachment: (sourceId: string, attachmentId: string, relativePath: string) => Promise<void>;
   onOpenAttachment: (relativePath: string) => Promise<void>;
   resolveAttachmentUrl: (relativePath: string) => Promise<string>;
-  downloadMedia: (sourceId: string, url: string) => Promise<unknown>;
+  downloadMedia: (
+    sourceId: string,
+    url: string,
+    includeBrowserCookies: boolean,
+    cookieBrowser: CookieBrowser,
+  ) => Promise<unknown>;
   timestampAttachment: (attachmentId: string) => Promise<TimestampRecord>;
   verifyTimestamp: (attachmentId: string) => Promise<TimestampRecord>;
   getTimestampStatus: (attachmentId: string) => Promise<TimestampRecord | null>;
@@ -57,6 +62,12 @@ export function DetailDrawer(props: DetailDrawerProps) {
 
 type DetailDrawerContentProps = Omit<DetailDrawerProps, 'isOpen' | 'source'> & {
   source: SourceWithAttachments;
+};
+
+const COOKIE_BROWSER_LABELS: Record<CookieBrowser, string> = {
+  chrome: 'Chrome',
+  edge: 'Microsoft Edge',
+  firefox: 'Firefox',
 };
 
 function DetailDrawerContent({
@@ -94,6 +105,8 @@ function DetailDrawerContent({
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [includeBrowserCookies, setIncludeBrowserCookies] = useState(false);
+  const [cookieBrowser, setCookieBrowser] = useState<CookieBrowser>('chrome');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -260,7 +273,7 @@ function DetailDrawerContent({
     if (!source.url) return;
     setDownloadError(null);
     const confirmed = await confirmNative(
-      `Download media from "${source.url}" and preserve it as an attachment?\n\nThis uses the network and may take a while for large files.`,
+      `Download media from "${source.url}" and preserve it as an attachment?\n\nThis uses the network and may take a while for large files.${includeBrowserCookies ? `\n\nyt-dlp will access cookies from your ${COOKIE_BROWSER_LABELS[cookieBrowser]} profile for this download.` : ''}`,
       'Download Media',
       false,
     );
@@ -269,7 +282,7 @@ function DetailDrawerContent({
     }
     setDownloading(true);
     try {
-      await downloadMedia(source.id, source.url);
+      await downloadMedia(source.id, source.url, includeBrowserCookies, cookieBrowser);
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -474,6 +487,40 @@ function DetailDrawerContent({
                 )}
               </div>
             </div>
+
+            {source.url && (
+              <div className="mb-2 flex items-center gap-3 text-xs text-zinc-400">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={includeBrowserCookies}
+                    onChange={(event) => setIncludeBrowserCookies(event.target.checked)}
+                    disabled={downloading}
+                    className="rounded border-zinc-600 bg-zinc-800 text-amber-500 focus:ring-amber-500"
+                  />
+                  <span title="Allows yt-dlp to use your selected browser's signed-in session for this download.">
+                    Include browser cookies
+                  </span>
+                </label>
+                <select
+                  aria-label="Cookie browser"
+                  value={cookieBrowser}
+                  onChange={(event) => {
+                    const selected = event.currentTarget.value;
+                    if (selected === 'chrome' || selected === 'edge' || selected === 'firefox') {
+                      setCookieBrowser(selected);
+                    }
+                  }}
+                  disabled={downloading || !includeBrowserCookies}
+                  className="rounded border border-zinc-700 bg-zinc-800 px-2 py-1 text-xs text-zinc-200"
+                >
+                  <option value="chrome">Chrome</option>
+                  <option value="edge">Microsoft Edge</option>
+                  <option value="firefox">Firefox</option>
+                </select>
+                <span className="text-zinc-500">(for age-restricted content)</span>
+              </div>
+            )}
 
             {uploadError && (
               <p className="mb-2 text-xs text-red-400">{uploadError}</p>

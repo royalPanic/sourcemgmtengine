@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -32,6 +33,47 @@ const DOWNLOAD_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) \
 /// Human-readable form of [`MAX_ATTACHMENT_BYTES`] for error messages.
 fn max_attachment_label() -> String {
     format!("{} GB", MAX_ATTACHMENT_BYTES / (1024 * 1024 * 1024))
+}
+
+fn find_ffmpeg_location() -> Option<PathBuf> {
+    let exe_name = if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    };
+    let probe_name = if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    };
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|current| current.parent().map(Path::to_path_buf))
+    {
+        let mut candidates = Vec::new();
+
+        if let Some(target) = option_env!("TARGET") {
+            let stem = exe_name.trim_end_matches(".exe");
+            let probe_stem = probe_name.trim_end_matches(".exe");
+            let suffix = if cfg!(windows) { ".exe" } else { "" };
+            candidates.push((
+                dir.join(format!("{stem}-{target}{suffix}")),
+                dir.join(format!("{probe_stem}-{target}{suffix}")),
+            ));
+        }
+        candidates.push((dir.join(exe_name), dir.join(probe_name)));
+
+        if let Some((ffmpeg, _ffprobe)) = candidates
+            .into_iter()
+            .find(|(ffmpeg, ffprobe)| ffmpeg.is_file() && ffprobe.is_file())
+        {
+            return ffmpeg.parent().map(Path::to_path_buf);
+        }
+    }
+
+    which::which("ffmpeg")
+        .ok()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
 }
 
 /// Resolves a stored relative path against the app config directory.
@@ -484,15 +526,90 @@ pub(crate) fn parse_reported_path(stdout: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+pub(crate) fn resolve_reported_path(
+    temp_dir: &Path,
+    reported_path: PathBuf,
+) -> Result<PathBuf, String> {
+    if reported_path.is_file() {
+        return Ok(reported_path);
+    }
+
+    let expected_stem = reported_path.file_stem();
+    let entries = std::fs::read_dir(temp_dir)
+        .map_err(|error| format!("Failed to inspect yt-dlp output directory: {error}"))?;
+    let mut found_files = Vec::new();
+    let mut matching_files = Vec::new();
+
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Failed to inspect yt-dlp output: {error}"))?;
+        if !entry
+            .file_type()
+            .map_err(|error| format!("Failed to inspect yt-dlp output: {error}"))?
+            .is_file()
+        {
+            continue;
+        }
+
+        let path = entry.path();
+        found_files.push(
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        );
+        if expected_stem.is_some_and(|stem| path.file_stem() == Some(stem)) {
+            matching_files.push(path);
+        }
+    }
+
+    if matching_files.len() == 1 {
+        return Ok(matching_files.remove(0));
+    }
+
+    let found = if found_files.is_empty() {
+        "none".to_string()
+    } else {
+        found_files.join(", ")
+    };
+    Err(format!(
+        "yt-dlp reported {} but it was not found on disk; files in its output directory: {found}",
+        reported_path.display()
+    ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CookieBrowser {
+    Chrome,
+    Edge,
+    Firefox,
+}
+
+impl CookieBrowser {
+    fn yt_dlp_name(&self) -> &'static str {
+        match self {
+            Self::Chrome => "chrome",
+            Self::Edge => "edge",
+            Self::Firefox => "firefox",
+        }
+    }
+}
+
 /// Builds the yt-dlp argument list for a download.
 ///
 /// `--print` alone implies `--simulate`, which only reports a filename and
 /// fetches nothing — the original cause of "Download Media" producing no file.
 /// `--no-simulate` keeps the print while performing the actual download, and
 /// `after_move:filepath` reports the path only once post-processing has
-/// finished, so the returned path always exists on disk.
-pub(crate) fn yt_dlp_args(url: &str, output_template: &str) -> Vec<String> {
-    vec![
+/// finished. The caller still verifies that the reported file exists.
+pub(crate) fn yt_dlp_args(
+    url: &str,
+    output_template: &str,
+    include_browser_cookies: bool,
+    cookie_browser: CookieBrowser,
+    ffmpeg_location: Option<&Path>,
+) -> Vec<String> {
+    let mut args = vec![
         "--no-simulate".to_string(),
         "--print".to_string(),
         "after_move:filepath".to_string(),
@@ -504,8 +621,20 @@ pub(crate) fn yt_dlp_args(url: &str, output_template: &str) -> Vec<String> {
         "--restrict-filenames".to_string(),
         "-o".to_string(),
         output_template.to_string(),
-        url.to_string(),
-    ]
+    ];
+
+    if include_browser_cookies {
+        args.push("--cookies-from-browser".to_string());
+        args.push(cookie_browser.yt_dlp_name().to_string());
+    }
+
+    if let Some(location) = ffmpeg_location {
+        args.push("--ffmpeg-location".to_string());
+        args.push(location.to_string_lossy().into_owned());
+    }
+
+    args.push(url.to_string());
+    args
 }
 
 /// What a URL points at, as far as downloading is concerned.
@@ -972,6 +1101,8 @@ pub async fn download_media(
     app: AppHandle,
     source_id: String,
     url: String,
+    include_browser_cookies: bool,
+    cookie_browser: CookieBrowser,
 ) -> Result<SourceAttachment, String> {
     let pool = pool::pool(&app).await?;
 
@@ -1008,7 +1139,13 @@ pub async fn download_media(
             match yt_dlp {
                 Some(yt_dlp) => {
                     let output_template = temp_dir.join("%(title)s.%(ext)s");
-                    let args = yt_dlp_args(&url, &output_template.to_string_lossy());
+                    let args = yt_dlp_args(
+                        &url,
+                        &output_template.to_string_lossy(),
+                        include_browser_cookies,
+                        cookie_browser,
+                        find_ffmpeg_location().as_deref(),
+                    );
 
                     let output = run_yt_dlp(&yt_dlp, &args)?;
 
@@ -1019,7 +1156,7 @@ pub async fn download_media(
                         let reported =
                             parse_reported_path(&String::from_utf8_lossy(&output.stdout));
                         match reported {
-                            Some(path) => path,
+                            Some(path) => resolve_reported_path(&temp_dir, path)?,
                             None => {
                                 return Err("yt-dlp did not report a downloaded file".to_string())
                             }
